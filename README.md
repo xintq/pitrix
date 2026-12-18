@@ -4,7 +4,7 @@ PiTrix 是一个运行在 Raspberry Pi 上的 C 语言 LED 点阵项目，当前
 
 [![PiTrix 树莓派点阵时钟演示 · PiTrix LED Matrix Clock](docs/pitrix-intro.webp)](https://raw.githubusercontent.com/xintq/pitrix/main/PiTrix-intro-web.mp4)
 
-[▶ 观看有声版 · Watch with sound](https://raw.githubusercontent.com/xintq/pitrix/main/PiTrix-intro-web.mp4) · 40 秒 · 720p
+[下载有声版 · Download MP4 with sound](https://raw.githubusercontent.com/xintq/pitrix/main/PiTrix-intro-web.mp4) · 40 秒 · 720p
 
 ## 主要功能
 
