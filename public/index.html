@@ -1,0 +1,126 @@
+<!doctype html>
+<html class="no-js" lang="">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>PiTrix</title>
+  <meta name="description" content="PiTrix">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- https://cdn.jsdelivr.net/npm/element-plus@1.2.0-beta.5/dist/ -->
+  <!-- 导入 Element Plus 样式 -->
+  <link href="lib/element-plus/index.css" rel="stylesheet" />
+  <!-- https://cdn.jsdelivr.net/npm/element-plus@2.2.5/theme-chalk/ -->
+  <link href="lib/element-plus/theme-chalk/base.css" rel="stylesheet" />
+  <link href="lib/element-plus/theme-chalk/index.css" rel="stylesheet" />
+  <link href="lib/element-plus/theme-chalk/display.css" rel="stylesheet" />
+  <!-- 导入 Vue 3 -->
+  <!-- https://cdn.jsdelivr.net/npm/vue@3.2.37/dist/ -->
+  <script src="lib/vue/vue.global.prod.js"></script>
+  <!-- 导入组件库 -->
+  <!--https://cdn.jsdelivr.net/npm/element-plus@2.2.5/dist/ -->
+  <script src="lib/element-plus/index.full.min.js"></script>
+  <!--https://www.jsdelivr.com/package/npm/@element-plus/icons-vue?path=dist&version=2.0.5 -->
+  <!-- https://element-plus.gitee.io/zh-CN/component/icon.html#%E5%9B%BE%E6%A0%87%E9%9B%86%E5%90%88 -->
+  <script src="lib/element-plus/icons-vue/global.iife.min.js"></script>
+  <!-- 导入 axios -->
+  <!-- https://cdn.jsdelivr.net/npm/axios@0.27.2/dist/axios.min.js -->
+  <script src="lib/axios/axios.min.js"></script>
+  <script src="lib/dayjs/dayjs.min.js"></script>
+  <script src="lib/echarts/echarts.min.js"></script>
+  <script src="lib/echarts/echarts-themes.min.js"></script>
+  <link href="css/main.css" rel="stylesheet" />
+</head>
+
+<body>
+  <div id="app">
+    <el-container style="display: flex; justify-content: center;  align-items: top; height: 100vh;">
+      <el-container>
+        <el-header>
+          <h2>{{appShortName}} - {{appName}}</h2>
+        </el-header>
+        <el-main>
+          <el-divider content-position="left">实时预览</el-divider>
+          <el-row justify="center">
+            <el-col :span="24">
+              <div class="matrixCanvas">
+                <canvas ref="matrixCanvas" width="640" height="160" style="border-radius: 5px;border: 5px solid silver;border-bottom: 10px solid gray; box-shadow: 15px 15px 30px rgba(0, 0, 0, 0.5);"></canvas>
+              </div>
+            </el-col>
+            </el-row>
+            <!-- <el-row justify="left">
+              <el-col :span="6">
+              刷新频率(毫秒 ms) &nbsp;<el-input-number v-model="screenFreq" :min="100"></el-input-number>
+            </el-col>
+            <el-col :span="18">
+              <el-button type="danger" @click="suspendScreen" :disabled="this.intervalId == -1">暂停</el-button>
+              <el-button type="success" @click="continueScreen" :disabled="this.intervalId != -1">继续</el-button>
+            </el-col>
+          </el-row> -->
+          <el-divider content-position="left">配置项目</el-divider>
+          <el-row>
+            <el-col :span="24">
+              <el-form ref="form" :model="configData" label-width="200px">
+                <el-form-item label="重复显示次数">
+                  <el-input-number v-model="configData.app_repeat_time" :min="1"></el-input-number>
+                </el-form-item>
+                <el-form-item label="是否启用BME传感器App">
+                  <el-input-number v-model="configData.enable_bme_app" :min="0" :max="1"></el-input-number>
+                </el-form-item>
+                <el-form-item label="显示树莓派 CPU 温度">
+                  <el-switch v-model="configData.enable_pi_temp_app" :active-value="1" :inactive-value="0"></el-switch>
+                </el-form-item>
+                <el-form-item label="亮度(0～255)">
+                  <!-- <el-input-number v-model="configData.brightness" max="255" min="0"></el-input-number> -->
+                  <el-slider v-model="configData.brightness" show-input :max="255" :min="0" style="width: 60%;"/>
+                </el-form-item>
+                <el-form-item label="夜间开始时间(0～23)">
+                  <el-slider v-model="configData.night_start_hour" show-input :max="23" :min="0" style="width: 60%;"/>
+                </el-form-item>
+                <el-form-item label="夜间结束时间(0～23)">
+                  <el-slider v-model="configData.night_end_hour" show-input :max="23" :min="0" style="width: 60%;"/>
+                </el-form-item>
+                <el-form-item label="屏幕开启时间(0～23)">
+                  <el-slider v-model="configData.start_hour" show-input :max="23" :min="0" style="width: 60%;"/>
+                </el-form-item>
+                <el-form-item label="屏幕暂停时间(0～23)">
+                  <el-slider v-model="configData.stop_hour" show-input :max="23" :min="0" style="width: 60%;"/>
+                </el-form-item>
+                <el-form-item label="过度效果延时(毫秒ms)">
+                  <el-input-number v-model="configData.transition_delay_ms" :min="1">
+                </el-input-number></el-form-item>
+                <el-form-item label="树莓派温度数据文件"><el-input v-model="configData.pi_temp_path"></el-input></el-form-item>
+                <el-form-item label="NMC 备用地址（可留空）"><el-input v-model="configData.weather_url"></el-input></el-form-item>
+                <el-form-item label="数据抓取用户代理">
+                  <el-input :autosize="{ minRows: 2, maxRows: 4 }" type="textarea" v-model="configData.weather_user_agent"></el-input></el-form-item>
+                <el-form-item>
+                  <el-button type="primary" @click="saveConfig">保存</el-button>
+                  <el-button @click="loadConfig">载入</el-button>
+                </el-form-item>
+              </el-form>
+            </el-col>
+          </el-row>
+          <!-- <el-button type="primary" @click="updateScreen">Update Screen</el-button>
+          <el-input
+            v-model="screenData"
+            style="width: 100%"
+            :autosize="{ minRows: 3, maxRows: 10 }"
+            type="textarea"
+            placeholder="JSON"
+          /> -->
+        </el-main>
+        <el-footer>
+          <el-row justify="space-between" type="flex">
+            <el-col span="12">
+              <label for="cprtlink">{{appName}}_{{version}} · inspired by <a id="cprtlink" href="https://github.com/pixelit-project/PixelIt">PixelIt</a> and <a href="https://github.com/foxweb/pico">Pico</a>.</label>
+            </el-col>
+          </el-row>
+        </el-footer>
+      </el-container>
+    </el-container>
+    <el-backtop />
+  </div>
+  <script src="js/main.js"></script>
+</body>
+
+</html>

@@ -1,0 +1,40 @@
+# 本地构建产物
+/.sconsign.dblite
+/version.h
+/pitrix
+/test
+/newtest
+/build/
+/release/
+/debug/
+*.o
+*.a
+*.so
+*.deb
+*.pyc
+__pycache__/
+
+# 设备配置、缓存和本地备份
+.env
+.env.*
+!.env.example
+pitrix_config.json
+pitrix_conf.json
+*.log
+*.out
+*.db
+*.sqlite*
+*.bak
+*.backup-*
+*.pem
+*.key
+*.bundle
+*.tar.gz
+
+# 编辑器和操作系统
+*.swp
+.vscode/
+.idea/
+settings.json
+.DS_Store
+._*

@@ -1,0 +1,17 @@
+[Unit]
+Description=PiTrix Service
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/code/pitrix
+ExecStart=/usr/local/bin/pitrix
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=40s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

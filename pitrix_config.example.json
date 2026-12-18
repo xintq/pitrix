@@ -1,0 +1,17 @@
+{
+  "config": {
+    "app_repeat_time": 1,
+    "enable_bme_app": 0,
+    "enable_pi_temp_app": 1,
+    "brightness": 50,
+    "night_end_hour": 6,
+    "night_start_hour": 18,
+    "start_hour": 5,
+    "stop_hour": 22,
+    "transition_delay_ms": 60,
+    "weather_place_code": "",
+    "weather_url": "",
+    "weather_user_agent": "User-Agent: PiTrix weather display",
+    "pi_temp_path": "/sys/class/thermal/thermal_zone0/temp"
+  }
+}

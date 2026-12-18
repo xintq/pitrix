@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="预览 PiTrix 点阵屏并调整设备配置。">
+  <link rel="icon" href="data:,">
+  <title>PiTrix · 设备控制台</title>
+  <style>
+    :root {
+      color-scheme:light; --page:#f3f5f3; --surface:#fff; --subtle:#f5f7f5; --ink:#192721;
+      --muted:#54665d; --line:#d5ddd7; --edge:#919f96; --accent:#176647; --on-accent:#fff;
+      --accent-soft:#e7f2eb; --warn:#855016; --warn-soft:#fff2db; --error:#a4342c;
+      --mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+      font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    }
+    :root[data-tone="dark"] {
+      color-scheme:dark; --page:#151b18; --surface:#202923; --subtle:#26312a; --ink:#ecf2ed;
+      --muted:#b0beb4; --line:#3d4b42; --edge:#77887c; --accent:#96dbb4; --on-accent:#10271a;
+      --accent-soft:#2a4032; --warn:#f0c482; --warn-soft:#443623; --error:#ffa59a;
+    }
+    * {box-sizing:border-box}
+    [hidden] {display:none!important}
+    body {margin:0; background:var(--page); color:var(--ink)}
+    h1,h2,h3,p,figure,fieldset {margin:0}
+    button,input,select {font:inherit; color:inherit}
+    button,select,input[type="checkbox"],input[type="range"] {cursor:pointer}
+    :focus-visible {outline:3px solid var(--accent); outline-offset:3px}
+    button {border:1px solid var(--edge); border-radius:6px; background:var(--surface); padding:8px 15px; font-size:.875rem; font-weight:600; min-height:40px}
+    button:not(:disabled):hover {background:var(--subtle); border-color:var(--muted)}
+    button.primary {background:var(--accent); color:var(--on-accent); border-color:var(--accent)}
+    button.primary:not(:disabled):hover {background:var(--ink); color:var(--surface); border-color:var(--ink)}
+    button:disabled {opacity:.55; cursor:not-allowed}
+    .shell {max-width:1072px; padding:0 28px; margin:auto}
+    header {background:var(--surface); border-bottom:1px solid var(--line)}
+    .bar,.brand,.tools,.setting-head,.actions,.action-buttons,.connection,.screen-foot,.check,.range-row {display:flex; align-items:center}
+    .bar {min-height:68px; justify-content:space-between; gap:12px}
+    .brand {gap:11px}
+    .brand-mark {display:block; width:31px; height:31px; flex:none}
+    .wordmark {font:700 1.35rem/1 var(--mono); letter-spacing:-.07em}
+    h1 {font-size:.94rem; font-weight:550; margin-left:6px; padding-left:16px; border-left:1px solid var(--line)}
+    .tools {gap:16px; color:var(--muted); font-size:.8rem}
+    .version,.value,.screen-spec,.technical,input[type="number"],time {font-family:var(--mono); font-variant-numeric:tabular-nums}
+    .appearance {display:flex; align-items:center; gap:7px}
+    #themeMode {padding:5px 6px; background:var(--subtle); border:1px solid var(--line); border-radius:5px; font-size:.8rem; min-height:32px}
+    main.shell {padding-top:28px; padding-bottom:40px; display:grid; gap:22px}
+    .card {border:1px solid var(--line); border-radius:12px; background:var(--surface); min-width:0}
+    .monitor {display:grid; grid-template-columns:minmax(180px,.34fr) minmax(0,1fr); align-items:center; gap:28px; padding:26px}
+    h2 {font-size:1.35rem; line-height:1.3; letter-spacing:-.025em}
+    .monitor-copy {display:grid; justify-items:start; gap:14px}
+    .connection {gap:8px; font-size:.875rem; font-weight:600; color:var(--muted)}
+    .connection::before {content:""; width:8px; height:8px; border-radius:50%; border:1px solid currentColor; flex:none}
+    .connection[data-state="online"]::before {background:var(--accent); border-color:var(--accent)}
+    .connection[data-state="retry"]::before {background:var(--warn); border-color:var(--warn)}
+    .hint,.desc {color:var(--muted); font-size:.83rem; line-height:1.55}
+    .monitor-copy .hint {margin-top:-6px}
+    .display {min-width:0; background:#202724; color:#d5ded8; border:1px solid #333e37; border-radius:8px; padding:12px}
+    .glass {position:relative; background:#050605; border:1px solid #435047}
+    canvas {display:block; width:100%; height:auto; image-rendering:pixelated; cursor:crosshair}
+    canvas:focus-visible {outline-color:#a1e6bf; outline-offset:1px}
+    #emptyFrame {position:absolute; inset:0; display:grid; place-items:center; color:#c0cbc3; font-size:.84rem; pointer-events:none}
+    #pixelCursor {position:absolute; width:3.125%; height:12.5%; border:2px solid #fff; outline:1px solid #000; pointer-events:none}
+    .screen-foot {justify-content:space-between; gap:6px 12px; flex-wrap:wrap; margin-top:8px; font-size:.72rem; color:#c0cbc3}
+    .screen-spec {font-weight:600; letter-spacing:.03em}
+    #frameInfo {font-variant-numeric:tabular-nums}
+    .setting-head {justify-content:space-between; flex-wrap:wrap; gap:10px; padding:22px 26px 15px}
+    #dirtyStatus {font-size:.79rem; color:var(--muted)}
+    #dirtyStatus[data-dirty="true"] {color:var(--warn); background:var(--warn-soft); border-radius:4px; padding:2px 7px}
+    .tabs {display:flex; gap:4px; padding:0 24px; border-bottom:1px solid var(--line)}
+    .tab {position:relative; border:0; background:transparent; color:var(--muted); border-radius:4px 4px 0 0; min-height:42px; min-width:72px; padding:7px 15px 9px}
+    .tab[aria-selected="true"] {color:var(--accent)}
+    .tab[aria-selected="true"]::after {content:""; position:absolute; inset:auto 8px -1px; height:3px; background:currentColor}
+    .tab[data-changed="true"]::before {content:""; position:absolute; top:8px; right:6px; width:5px; height:5px; border-radius:50%; background:var(--warn)}
+    #configFields {border:0; padding:0; min-inline-size:0}
+    .panel {padding:22px 26px 24px; display:grid; gap:18px}
+    .settings-row {display:grid; grid-template-columns:minmax(160px,.48fr) minmax(0,1fr); align-items:center; gap:10px 24px}
+    .settings-row + .settings-row {padding-top:17px; border-top:1px solid var(--line)}
+    label.field-label,.group-title {display:block; font-size:.94rem; font-weight:600}
+    .field-note {margin-top:3px}
+    .control {min-width:0}
+    input {accent-color:var(--accent)}
+    input[type="text"],input[type="number"] {min-height:40px; padding:7px 10px; background:var(--surface); border:1px solid var(--edge); border-radius:5px; font-size:1rem}
+    input[type="text"] {width:100%; min-width:0; font-size:.9rem}
+    input[type="number"] {width:5.75em; max-width:100%}
+    input[type="range"] {width:100%; min-width:40px; height:32px; margin:0}
+    input:disabled {cursor:not-allowed}
+    input[aria-invalid="true"] {outline:2px solid var(--error); outline-offset:1px}
+    .range-row {gap:14px; max-width:370px}
+    .value {min-width:3.1em; text-align:center; font-weight:650; font-size:.91rem; padding:4px 6px; background:var(--accent-soft); border-radius:4px}
+    .unit {font-size:.83rem; color:var(--muted); margin-left:6px}
+    .hours {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; max-width:350px}
+    .hours label {display:block; color:var(--muted); font-size:.81rem; margin-bottom:5px}
+    .hours input {width:100%}
+    .interval {margin-top:7px; color:var(--ink); font-size:.85rem}
+    .check-group {display:grid; gap:8px}
+    .check {gap:10px; width:fit-content; min-height:34px; font-size:.94rem; cursor:pointer}
+    .check input {width:18px; height:18px; margin:0; flex:none}
+    .weather-preview {display:flex; align-items:center; gap:12px 20px; justify-content:space-between; flex-wrap:wrap}
+    .weather-preview .hint {flex:1 1 200px}
+    .weather-preview a {display:inline-flex; align-items:center; min-height:40px; padding:8px 15px; border-radius:6px; background:var(--accent-soft); color:var(--accent); font-size:.875rem; font-weight:600; text-decoration:none}
+    .weather-preview a:hover {text-decoration:underline}
+    .place-current,.place-search {display:flex; align-items:center; gap:10px 16px}
+    .place-current {justify-content:space-between; flex-wrap:wrap}
+    .place-current > div {flex:1 1 240px; overflow-wrap:anywhere}
+    #placeName {color:var(--accent); font-weight:600}
+    #placeHint[data-warning="true"] {color:var(--warn)}
+    .place-search button {flex:none}
+    #placeQuery,.place-levels select {width:100%; min-width:0; min-height:42px; font-size:1rem; color:var(--ink); background:var(--surface); padding:7px 9px; border:1px solid var(--edge); border-radius:5px}
+    #placeMatches {display:grid; max-height:218px; overflow:auto}
+    #placeMatches button {text-align:left; font-weight:500; color:var(--accent); border:0; border-bottom:1px solid var(--line); border-radius:0; overflow-wrap:anywhere}
+    #placeMatches button:focus-visible {outline-offset:-3px}
+    .place-levels {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px}
+    .place-levels label {font-size:.83rem; color:var(--muted)}
+    .place-levels select {display:block; margin-top:5px; text-overflow:ellipsis}
+    .place-levels select:disabled {background:var(--subtle); cursor:not-allowed; color:var(--muted)}
+    #placeLoad {display:flex; align-items:center; gap:12px; flex-wrap:wrap}
+    .technical {direction:ltr}
+    .actions {border-top:1px solid var(--line); justify-content:space-between; gap:12px 20px; padding:16px 26px; flex-wrap:wrap}
+    .action-buttons {gap:8px; flex-wrap:wrap}
+    #formFeedback {font-size:.85rem; color:var(--muted); overflow-wrap:anywhere; flex:1 1 200px}
+    #formFeedback[data-kind="error"] {color:var(--error)}
+    #formFeedback[data-kind="success"] {color:var(--accent)}
+    #reloadGuard {padding:12px 26px; background:var(--warn-soft); color:var(--ink); border-top:1px solid var(--line); display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:.87rem}
+    .sr {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; padding:0; border:0}
+    @media (max-width:720px) {
+      .monitor {grid-template-columns:1fr; gap:14px; padding:18px}
+      .monitor-copy {grid-template-columns:1fr auto; align-items:center; gap:5px 12px}
+      #toggleSSE {grid-column:2; grid-row:1 / 3}
+      .monitor-copy .hint {grid-column:1 / -1; margin:0}
+      .settings-row {grid-template-columns:minmax(140px,.6fr) minmax(0,1fr); gap:8px 14px}
+      .shell {padding-inline:16px}
+      main.shell {padding-top:16px; gap:16px}
+    }
+    @media (max-width:540px) {
+      .bar {min-height:56px} .brand {gap:7px} h1 {font-size:.8rem; padding-left:8px; margin-left:1px}
+      .tools {gap:6px} .appearance > span {display:none} .version {font-size:.7rem}
+      .brand-mark {width:25px; height:25px} .wordmark {font-size:1.13rem}
+      .shell {padding-inline:12px} .monitor,.panel {padding:16px} .display {padding:7px}
+      .setting-head {padding:17px 16px 11px} .tabs {padding:0 8px; gap:0} .tab {flex:1; min-width:0; padding-inline:4px}
+      .place-search {gap:8px} .place-levels {grid-template-columns:1fr}
+      .settings-row {grid-template-columns:1fr} .range-row,.hours {max-width:none}
+      .actions,#reloadGuard {padding:14px 16px} #formFeedback {flex-basis:100%}
+      h2 {font-size:1.18rem} input[type="text"] {font-size:1rem}
+    }
+    @media (max-width:370px) {.version {display:none}}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="shell bar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#184b38"/><path fill="#d5f3d9" d="M7 7h5v5H7zm7 0h5v5h-5zm7 0h4v5h-4zM7 14h5v5H7zm7 0h5v5h-5zm7 0h4v5h-4zM7 21h5v5H7z"/></svg>
+        <span class="wordmark">PiTrix</span><h1>设备控制台</h1>
+      </div>
+      <div class="tools"><span class="version">v26.12.18</span><label class="appearance"><span>外观</span><select id="themeMode" aria-label="界面外观"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label></div>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="card monitor" aria-labelledby="screenTitle">
+      <div class="monitor-copy">
+        <h2 id="screenTitle">实时屏幕</h2>
+        <p id="sseStatus" class="connection" role="status">正在连接…</p>
+        <button id="toggleSSE" type="button">暂停预览</button>
+        <p class="hint">暂停预览不会关闭设备屏幕。</p>
+      </div>
+      <figure class="display">
+        <div class="glass">
+          <canvas id="matrixCanvas" width="640" height="160" tabindex="0" aria-label="设备屏幕，32 列 8 行 RGB 点阵" aria-describedby="pixelHelp pixelReadout">设备屏幕的 256 个像素按列蛇形排列。</canvas>
+          <span id="emptyFrame">等待设备画面</span><span id="pixelCursor" hidden aria-hidden="true"></span>
+        </div>
+        <figcaption class="screen-foot"><span class="screen-spec">32 × 8 · RGB</span><span id="pixelReadout" hidden></span><span id="frameInfo">尚未收到画面</span></figcaption>
+        <p id="pixelHelp" class="sr">按列蛇形走线，左上角为第 0 号灯。点按像素，或聚焦后用方向键查询行列、灯号和原始色值。按 Esc 结束查询。</p>
+        <span id="pixelNotice" class="sr" role="status"></span>
+      </figure>
+    </section>
+    <section class="card" aria-labelledby="settingsTitle">
+      <div class="setting-head"><h2 id="settingsTitle">设备设置</h2><span id="dirtyStatus" role="status">尚未载入</span></div>
+      <div class="tabs" role="tablist" aria-label="设置分类">
+        <button type="button" class="tab" id="tab-display" role="tab" aria-selected="true" aria-controls="panel-display">显示</button>
+        <button type="button" class="tab" id="tab-time" role="tab" aria-selected="false" aria-controls="panel-time" tabindex="-1">时间</button>
+        <button type="button" class="tab" id="tab-apps" role="tab" aria-selected="false" aria-controls="panel-apps" tabindex="-1">应用</button>
+        <button type="button" class="tab" id="tab-weather" role="tab" aria-selected="false" aria-controls="panel-weather" tabindex="-1">天气</button>
+        <button type="button" class="tab" id="tab-advanced" role="tab" aria-selected="false" aria-controls="panel-advanced" tabindex="-1">高级</button>
+      </div>
+      <form id="configForm" autocomplete="off" novalidate>
+        <fieldset id="configFields" disabled aria-label="设备配置">
+          <div class="panel" id="panel-display" role="tabpanel" aria-labelledby="tab-display">
+            <div class="settings-row"><div><label class="field-label" for="brightness">屏幕亮度</label><p class="hint field-note" id="brightnessHint">0 为最低，255 为最高。</p></div><div class="range-row"><input type="range" id="brightness" name="brightness" min="0" max="255" step="1" aria-describedby="brightnessHint"><output class="value" id="brightnessValue" for="brightness">—</output></div></div>
+            <div class="settings-row"><div><label class="field-label" for="transition_delay_ms">过渡延时</label><p class="hint field-note" id="delayHint">切换画面时，每步等待 0–1000 毫秒。</p></div><div><input type="number" id="transition_delay_ms" name="transition_delay_ms" min="0" max="1000" step="1" required aria-describedby="delayHint"><span class="unit">毫秒</span></div></div>
+          </div>
+          <div class="panel" id="panel-time" role="tabpanel" aria-labelledby="tab-time" hidden>
+            <div class="settings-row"><div><h3 class="group-title">屏幕启停</h3><p class="hint field-note" id="scheduleHint">按设备本地时间，包含开屏整点，不含停屏整点。支持跨午夜；起止相同则全天关闭。</p></div><div><div class="hours"><div><label for="start_hour">开屏（时）</label><input type="number" id="start_hour" name="start_hour" min="0" max="23" step="1" required aria-describedby="scheduleHint"></div><div><label for="stop_hour">停屏（时）</label><input type="number" id="stop_hour" name="stop_hour" min="0" max="23" step="1" required aria-describedby="scheduleHint"></div></div><p class="interval" id="scheduleSummary"></p></div></div>
+            <div class="settings-row"><div><h3 class="group-title">夜间时段</h3><p class="hint field-note">使用 24 小时制，填写 0–23 的整点。</p></div><div class="hours"><div><label for="night_start_hour">夜间开始（时）</label><input type="number" id="night_start_hour" name="night_start_hour" min="0" max="23" step="1" required></div><div><label for="night_end_hour">夜间结束（时）</label><input type="number" id="night_end_hour" name="night_end_hour" min="0" max="23" step="1" required></div></div></div>
+          </div>
+          <div class="panel" id="panel-apps" role="tabpanel" aria-labelledby="tab-apps" hidden>
+            <div class="settings-row"><div><label class="field-label" for="app_repeat_time">重复显示次数</label><p class="hint field-note" id="repeatHint">每个应用重复 1–10 次后切换。</p></div><div><input type="number" id="app_repeat_time" name="app_repeat_time" min="1" max="10" step="1" required aria-describedby="repeatHint"><span class="unit">次</span></div></div>
+            <div class="settings-row"><div><h3 class="group-title">加入轮播</h3><p class="hint field-note">勾选要在点阵屏上显示的内容。</p></div><div class="check-group"><label class="check"><input type="checkbox" id="enable_bme_app" name="enable_bme_app">BME 环境传感器</label><label class="check"><input type="checkbox" id="enable_pi_temp_app" name="enable_pi_temp_app">树莓派 CPU 温度</label></div></div>
+          </div>
+          <div class="panel" id="panel-weather" role="tabpanel" aria-labelledby="tab-weather" hidden>
+            <div class="settings-row">
+              <h3 class="group-title">预报地点</h3>
+              <div class="place-current">
+                <input type="hidden" name="weather_place_code" id="weather_place_code">
+                <div role="status"><p id="placeName"></p><p id="placeHint" class="hint field-note"></p></div>
+                <button id="resetPlace" type="button">恢复默认地点</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <h3 class="group-title">天气动画</h3>
+              <div class="weather-preview">
+                <p class="hint">对比灯板原图和 20 种新设计。预览不会改变灯板显示。</p>
+                <a href="/weather-preview.html" target="_blank" rel="noopener" aria-label="预览新旧图标，在新窗口打开">预览新旧图标 ↗</a>
+              </div>
+            </div>
+            <div class="settings-row" id="placeLoad">
+              <p class="hint" id="placeStatus" role="status">正在加载地点目录…</p>
+              <button type="button" id="retryPlaces" hidden>重新加载目录</button>
+            </div>
+            <div class="settings-row" id="placeSearch" hidden>
+              <div><label for="placeQuery" class="field-label">搜索地名</label><p class="hint field-note" id="searchHint">可按地区顺序输入多个词，用空格分隔。</p></div>
+              <div class="control">
+                <div class="place-search">
+                  <input type="search" id="placeQuery" placeholder="例如 杭州 西湖 灵隐" aria-describedby="searchHint" enterkeyhint="search" maxlength="80">
+                  <button type="button" id="findPlace" disabled>查找</button>
+                </div>
+                <p class="hint field-note" id="matchStatus" role="status"></p>
+                <div id="placeMatches"></div>
+              </div>
+            </div>
+            <div class="settings-row" id="placeSelector" hidden>
+              <div><h3 class="group-title">按地区选择</h3>
+                <p class="hint field-note">目录采用 2016 年行政区划。可选到市、区县或街道。相邻街道可能共用同一预报网格。</p>
+              </div>
+              <div class="place-levels" id="placeLevels">
+                <label>省 / 自治区 / 直辖市<select id="placeProvince"></select></label>
+                <label>城市 / 自治州<select id="placeCity"></select></label>
+                <label>区 / 县<select id="placeCounty"></select></label>
+                <label>街道 / 乡镇<select id="placeTown"></select></label>
+              </div>
+            </div>
+          </div>
+          <div class="panel" id="panel-advanced" role="tabpanel" aria-labelledby="tab-advanced" hidden>
+            <div class="settings-row"><div><label class="field-label" for="weather_url">备用天气地址</label><p class="hint field-note" id="urlHint">可留空。仅默认地点查询失败时使用，请填写同地点的 NMC 地址（HTTP 或 HTTPS）。</p></div><input class="technical" type="text" id="weather_url" name="weather_url" inputmode="url" spellcheck="false" aria-describedby="urlHint"></div>
+            <div class="settings-row"><div><label class="field-label" for="weather_user_agent">备用天气请求标识</label><p class="hint field-note" id="agentHint">保留开头的 User-Agent:，一行填写。</p></div><input class="technical" type="text" id="weather_user_agent" name="weather_user_agent" spellcheck="false" required aria-describedby="agentHint"></div>
+            <div class="settings-row"><div><label class="field-label" for="pi_temp_path">CPU 温度文件</label><p class="hint field-note" id="tempHint">树莓派上 thermal_zone 对应的 temp 文件。</p></div><input class="technical" type="text" id="pi_temp_path" name="pi_temp_path" spellcheck="false" required aria-describedby="tempHint"></div>
+          </div>
+        </fieldset>
+        <div id="reloadGuard" role="group" aria-label="确认重载" hidden><span>重新载入会放弃未保存的修改。</span><button type="button" id="keepEditing">继续编辑</button><button type="button" id="discardReload">放弃修改并重载</button></div>
+        <div class="actions"><p id="formFeedback" role="status">正在读取设备配置…</p><div class="action-buttons"><button type="button" id="loadConfig">重新载入</button><button type="submit" id="saveConfig" class="primary" disabled>保存设置</button></div></div>
+      </form>
+    </section>
+    <noscript>请启用 JavaScript 以连接设备并编辑设置。</noscript>
+  </main>
+  <script>
+    'use strict';
+    const $ = id => document.getElementById(id);
+    function text(node, value) { if (node.textContent !== value) node.textContent = value; }
+
+    const theme = $('themeMode');
+    const systemTone = window.matchMedia('(prefers-color-scheme: dark)');
+    try {
+      const stored = localStorage.getItem('pitrix.theme');
+      if (['system','light','dark'].includes(stored)) theme.value = stored;
+    } catch (_) { /* 禁止存储时仍可临时切换。 */ }
+    function applyTheme() {
+      document.documentElement.dataset.tone = theme.value === 'system' ? (systemTone.matches ? 'dark' : 'light') : theme.value;
+    }
+    applyTheme();
+    theme.addEventListener('change', () => {
+      applyTheme();
+      try { localStorage.setItem('pitrix.theme', theme.value); } catch (_) {}
+    });
+    if (systemTone.addEventListener) systemTone.addEventListener('change', applyTheme);
+    else systemTone.addListener(applyTheme);
+
+    // 屏幕只读；连接、画面与配置表单各自维护状态。
+    const canvas = $('matrixCanvas'), ctx = canvas.getContext('2d');
+    const COLS = 32, ROWS = 8, CELL = 20;
+    const ledId = (row, col) => col * ROWS + (col % 2 ? ROWS - 1 - row : row);
+    const colorHex = n => '#' + (n & 0xffffff).toString(16).padStart(6, '0').toUpperCase();
+    const INITIAL_RETRY_MS = 3000, MAX_RETRY_MS = 30000;
+    let pixels = null, inspection = null, source = null, previewEnabled = true;
+    let retryTimer = 0, retryDelay = INITIAL_RETRY_MS;
+    const status = $('sseStatus'), toggle = $('toggleSSE'), empty = $('emptyFrame'), frameInfo = $('frameInfo');
+    const cursor = $('pixelCursor'), readout = $('pixelReadout');
+    function connection(state, label) { status.dataset.state = state; text(status, label); }
+    function inspectPixel(row, col, announce) {
+      if (!pixels) return;
+      inspection = [Math.max(0, Math.min(ROWS-1, row)), Math.max(0, Math.min(COLS-1, col))];
+      const [y, x] = inspection, i = ledId(y, x);
+      cursor.style.left = `${x*100/COLS}%`; cursor.style.top = `${y*100/ROWS}%`;
+      cursor.hidden = readout.hidden = false;
+      const label = `${y+1} 行 ${x+1} 列 · 灯 ${i} · ${colorHex(pixels[i])}`;
+      text(readout, label);
+      if (announce) text($('pixelNotice'), label);
+    }
+    function endInspection() { inspection = null; cursor.hidden = readout.hidden = true; text($('pixelNotice'), ''); }
+    canvas.addEventListener('click', event => {
+      const box = canvas.getBoundingClientRect();
+      inspectPixel(Math.floor((event.clientY-box.top)*ROWS/box.height), Math.floor((event.clientX-box.left)*COLS/box.width), true);
+    });
+    canvas.addEventListener('focus', () => inspectPixel(0, 0, true));
+    canvas.addEventListener('blur', endInspection);
+    canvas.addEventListener('keydown', event => {
+      const moves = {ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};
+      if (event.key === 'Escape') {endInspection(); return;}
+      if (!moves[event.key] || !pixels) return;
+      event.preventDefault();
+      const [y,x] = inspection || [0,0], [dy,dx] = moves[event.key];
+      inspectPixel(y+dy, x+dx, true);
+    });
+    function paintFrame(leds, previous) {
+      if (!previous) {
+        ctx.fillStyle = '#282d2a';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      for (let x=0; x<COLS; x++) for (let y=0; y<ROWS; y++) {
+        const i = ledId(y,x);
+        if (previous && ((leds[i] ^ previous[i]) & 0xffffff) === 0) continue;
+        ctx.fillStyle = colorHex(leds[i]);
+        ctx.fillRect(x*CELL+1, y*CELL+1, CELL-2, CELL-2);
+      }
+    }
+    canvas.addEventListener('contextrestored', () => {
+      if (pixels) paintFrame(pixels, null);
+    });
+    function drawFrame(data) {
+      const leds = data && data.ledstring;
+      if (!Array.isArray(leds) || leds.length !== COLS*ROWS || !leds.every(n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff)) return false;
+      paintFrame(leds, pixels);
+      pixels = leds;
+      empty.hidden = true;
+      text(frameInfo, '最后接收 ' + new Date().toTimeString().slice(0,8));
+      if (inspection) inspectPixel(inspection[0], inspection[1], false);
+      return true;
+    }
+    function closeStream() {
+      clearTimeout(retryTimer); retryTimer = 0;
+      const stream = source;
+      source = null;
+      if (stream) stream.close();
+    }
+    function retry() {
+      closeStream();
+      if (!previewEnabled || document.hidden) return;
+      connection('retry', '连接中断，' + retryDelay / 1000 + ' 秒后重试');
+      retryTimer = setTimeout(() => {
+        retryTimer = 0;
+        connect();
+      }, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
+    }
+    function connect() {
+      if (!previewEnabled || document.hidden || source || retryTimer) return;
+      if (!window.EventSource) {connection('off', '浏览器不支持实时连接'); toggle.disabled = true; return;}
+      connection('connecting', '正在连接…');
+      let stream;
+      try {stream = new EventSource('/api/screen_sse');} catch (_) {retry(); return;}
+      source = stream;
+      stream.onopen = () => {if (source === stream) connection('online', '已连接');};
+      stream.onerror = () => {if (source === stream) retry();};
+      // SSE 注释心跳由浏览器消费；静止画面不会触发超时或被清空。
+      stream.addEventListener('screen_update', event => {
+        if (source !== stream) return;
+        let data;
+        try {data = JSON.parse(event.data);} catch (_) {data = null;}
+        // 仅收到完整帧才重置退避，避免连接一建立就中断时反复快速重连。
+        if (drawFrame(data)) retryDelay = INITIAL_RETRY_MS;
+        else text(frameInfo, '无效画面，等待下一帧');
+      });
+    }
+    toggle.addEventListener('click', () => {
+      previewEnabled = !previewEnabled;
+      text(toggle, previewEnabled ? '暂停预览' : '连接预览');
+      if (previewEnabled) {retryDelay = INITIAL_RETRY_MS; connect();}
+      else {closeStream(); connection('off', '预览已暂停'); if (!pixels) text(empty, '预览已暂停');}
+      if (previewEnabled && !pixels) text(empty, '等待设备画面');
+    });
+    // 隐藏页面让出设备的预览连接配额，恢复时保留用户手动暂停的选择。
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) closeStream();
+      else connect();
+    });
+    window.addEventListener('pagehide', closeStream);
+    window.addEventListener('pageshow', event => {if (event.persisted) connect();});
+
+    const tabs = Array.from(document.querySelectorAll('.tab'));
+    function activate(tab) {
+      for (const item of tabs) {
+        const active = item === tab;
+        item.tabIndex = active ? 0 : -1; item.setAttribute('aria-selected', String(active));
+        $(item.getAttribute('aria-controls')).hidden = !active;
+      }
+      if (tab.id === 'tab-weather') loadPlaces();
+    }
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => activate(tab));
+      tab.addEventListener('keydown', e => {
+        const pos = {ArrowRight:(i+1)%tabs.length, ArrowLeft:(i+tabs.length-1)%tabs.length, Home:0, End:tabs.length-1}[e.key];
+        if (pos === undefined) return;
+        e.preventDefault(); activate(tabs[pos]); tabs[pos].focus();
+      });
+    });
+    const form = $('configForm'), fieldset = $('configFields'), fields = Array.from(fieldset.querySelectorAll('input[name]'));
+    const save = $('saveConfig'), load = $('loadConfig'), guard = $('reloadGuard'), dirtyStatus = $('dirtyStatus');
+    let baseline = null, busy = false, changeCount = 0;
+    const placeCode = $('weather_place_code'), query = $('placeQuery'), matches = $('placeMatches');
+    const levels = Array.from($('placeLevels').querySelectorAll('select'));
+    const codeLengths = [2,4,6,9], municipalities = new Set(['11','12','31','50']);
+    let places = null, loadingPlaces = false;
+    function valueOf(f) {
+      if (f.type === 'checkbox') return Number(f.checked);
+      if (f.type === 'text' || f === placeCode) return f.value;
+      return f.valueAsNumber;
+    }
+    function fieldName(f) {return f === placeCode ? '预报地点' : f.labels[0].textContent;}
+    function validCode(code) {
+      return typeof code === 'string' && codeLengths.includes(code.length) && /^[0-9]+$/.test(code);
+    }
+    // 2016 年目录按层、编码排序。直辖市区县直接挂在市下，合并重庆的两个分组。
+    function parsePlaces(data) {
+      const rows = data.trimEnd().split(/\r?\n/);
+      if (rows.length !== 38561) throw Error('地点目录不完整。');
+      const records = new Map(), children = new Map();
+      for (const row of rows) {
+        const [code,name,coords,extra] = row.split('\t');
+        if (!validCode(code) || !name || records.has(code) || extra !== undefined ||
+            (coords !== '-' && !/^\d+(\.\d+)?,\d+(\.\d+)?$/.test(coords))) {
+          throw Error('地点目录格式有误。');
+        }
+        const municipal = municipalities.has(code.slice(0,2));
+        if (municipal && code.length === 4) continue;
+        const depth = codeLengths.indexOf(code.length);
+        const parentSize = municipal && depth === 2 ? 2 : codeLengths[depth-1];
+        const parent = depth ? code.slice(0,parentSize) : '';
+        if (parent && !records.has(parent)) throw Error('地点目录缺少上级地区。');
+        const point = coords === '-' ? '' : coords;
+        const prefix = parent ? records.get(parent).full : '';
+        const full = depth === 1 && !point ? prefix : prefix + name;
+        const item = {code,name,point,full};
+        records.set(code,item);
+        if (!children.has(parent)) children.set(parent,[]);
+        children.get(parent).push(item);
+      }
+      return {records,children};
+    }
+    async function loadPlaces() {
+      if (places || loadingPlaces) return;
+      loadingPlaces = true;
+      $('retryPlaces').hidden = true;
+      text($('placeStatus'),'正在加载地点目录…');
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch('/weather-places.tsv',{signal:controller.signal, mode:'same-origin'});
+        if (!response.ok) throw Error('HTTP ' + response.status);
+        places = parsePlaces(await response.text());
+        $('placeLoad').hidden = true;
+        $('placeSearch').hidden = $('placeSelector').hidden = false;
+        showPlace();
+        updateFormState();
+      } catch (error) {
+        const detail = error.name === 'AbortError' ? '请求超时。' : error.message;
+        text($('placeStatus'),'无法加载地点目录。' + detail + ' 原地点已保留。');
+        $('retryPlaces').hidden = false;
+      } finally {clearTimeout(timer); loadingPlaces = false;}
+    }
+    function clearMatches() {
+      matches.replaceChildren();
+      text($('matchStatus'),'');
+      $('findPlace').disabled = !query.value.trim();
+    }
+    function defaultWeatherHint() {
+      return $('weather_url').value ? '优先使用 Open-Meteo，获取失败时尝试 NMC。' : '仅使用 Open-Meteo。';
+    }
+    function showPlace() {
+      query.value = '';
+      clearMatches();
+      const code = placeCode.value, item = places?.records.get(code);
+      $('resetPlace').disabled = !code;
+      let label = '北京市（示例地点）';
+      let hint = defaultWeatherHint();
+      if (code) {
+        label = item ? item.full : '地点编码 ' + code;
+        if (!places) hint = '已保留设备中的地点。';
+        else if (!item) hint = '目录中找不到此地点，请重新选择或恢复默认地点。';
+        else if (!item.point) hint = '请继续选择下一级地区。';
+        else hint = '仅使用 Open-Meteo。预报代表点位于北纬 ' + item.point.replace(',', '°，东经 ') + '°。';
+      }
+      text($('placeName'),label);
+      text($('placeHint'),hint);
+      $('placeHint').dataset.warning = String(!!(places && code && !item?.point));
+      if (!places) return;
+      const municipal = municipalities.has(code.slice(0,2));
+      let parent = '';
+      for (const [depth,select] of levels.entries()) {
+        const skip = municipal && depth === 1;
+        select.parentElement.hidden = skip;
+        const options = skip ? [] : places.children.get(parent) || [];
+        let placeholder = '请选择';
+        if (depth === 0) placeholder = '使用默认地点';
+        else if (parent && !options.length) placeholder = '无下级地区';
+        else if (places.records.get(parent)?.point) placeholder = '保留上级地点';
+        select.replaceChildren(new Option(placeholder,''));
+        for (const choice of options) select.add(new Option(choice.name,choice.code));
+        select.disabled = !options.length;
+        if (skip) continue;
+        const length = codeLengths[depth];
+        if (item && code.length >= length) select.value = code.slice(0,length);
+        select.dataset.parent = parent || '';
+        parent = select.value || null;
+      }
+    }
+    function choosePlace(code) {
+      placeCode.value = code;
+      showPlace();
+      placeCode.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    for (const select of levels) {
+      select.addEventListener('change', () => choosePlace(select.value || select.dataset.parent));
+    }
+    $('resetPlace').addEventListener('click', () => choosePlace(''));
+    $('retryPlaces').addEventListener('click',loadPlaces);
+
+    // 按行政层级依次匹配关键词。最后一个词必须匹配本级地名，避免把下属街道全部列出。
+    function matchesTerms(item,terms) {
+      let offset = 0;
+      for (const term of terms) {
+        const start = item.full.indexOf(term,offset);
+        if (start < 0) return false;
+        offset = start + term.length;
+      }
+      return offset > item.full.length - item.name.length;
+    }
+    function findPlace() {
+      if (!places || busy) return;
+      const terms = query.value.split(/[\s/·,，、>]+/).filter(Boolean);
+      const found = [];
+      clearMatches();
+      for (const item of places.records.values()) {
+        if (!item.point && item.code.length !== 2) continue;
+        if (matchesTerms(item,terms)) found.push(item);
+        if (found.length > 12) break;
+      }
+      if (found.length === 1) {choosePlace(found[0].code); return;}
+      if (!found.length) {text($('matchStatus'),'未找到地点，请调整地名或按地区选择。'); return;}
+      text($('matchStatus'),found.length > 12 ? '只显示前 12 个结果，可补充市或区县缩小范围。' : '请选择具体地点。');
+      for (const item of found.slice(0,12)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = item.full;
+        button.addEventListener('click', () => {choosePlace(item.code); query.focus();});
+        matches.append(button);
+      }
+    }
+    $('findPlace').addEventListener('click',findPlace);
+    query.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) {event.preventDefault(); $('findPlace').click();}
+    });
+    query.addEventListener('input',clearMatches);
+    function pendingWeather() {
+      if (query.value.trim()) return '请在“天气”中选定搜索结果或清空关键词。';
+      if (places && placeCode.value && !places.records.get(placeCode.value)?.point) {
+        return '请在“天气”中继续选择地区，或恢复默认地点。';
+      }
+      return '';
+    }
+    function feedback(kind, message) {const node = $('formFeedback'); node.dataset.kind = kind; text(node, message);}
+    function scheduleText() {
+      if (!baseline) return '';
+      const start = valueOf($('start_hour')), stop = valueOf($('stop_hour'));
+      if (![start,stop].every(n => Number.isInteger(n) && n >= 0 && n <= 23)) return '请输入 0–23 的整点。';
+      if (start === stop) return '全天关闭';
+      const hh = n => String(n).padStart(2,'0') + ':00';
+      return `开屏时段：${hh(start)} 至${stop < start ? '次日' : ''} ${hh(stop)}`;
+    }
+    function protectUnload(event) {event.preventDefault(); event.returnValue = '';}
+    function updateFormState() {
+      const changed = baseline ? fields.filter(f => valueOf(f) !== baseline[f.name]) : [];
+      changeCount = changed.length;
+      if (changeCount) window.addEventListener('beforeunload', protectUnload);
+      else window.removeEventListener('beforeunload', protectUnload);
+      dirtyStatus.dataset.dirty = String(!!changeCount);
+      text(dirtyStatus, !baseline ? '尚未载入' : changeCount ? `${changeCount} 项未保存` : '无未保存修改');
+      for (const tab of tabs) {
+        const panel = $(tab.getAttribute('aria-controls'));
+        const count = changed.filter(f => panel.contains(f)).length;
+        tab.dataset.changed = String(!!count); tab.setAttribute('aria-label', tab.textContent + (count ? `，${count} 项未保存` : ''));
+      }
+      fieldset.disabled = busy || !baseline; load.disabled = busy;
+      save.disabled = busy || !changeCount || !!pendingWeather();
+      text($('brightnessValue'), baseline ? $('brightness').value : '—'); text($('scheduleSummary'), scheduleText());
+    }
+    function edited(event) {
+      if (!baseline || busy || (event.target !== query && !fields.includes(event.target))) return;
+      event.target.removeAttribute('aria-invalid'); guard.hidden = true;
+      if (event.target === $('weather_url') && !placeCode.value) text($('placeHint'),defaultWeatherHint());
+      updateFormState();
+      feedback('info', pendingWeather() || (changeCount ? '修改仅在保存后生效。' : '与已载入的配置一致。'));
+    }
+    form.addEventListener('input', edited); form.addEventListener('change', edited);
+    function validateValue(f, v) {
+      if (f === placeCode) return v === '' || validCode(v) ? '' : '地点编码格式无效。';
+      if (f.type !== 'text') {
+        const min = f.type === 'checkbox' ? 0 : Number(f.min), max = f.type === 'checkbox' ? 1 : Number(f.max);
+        return Number.isInteger(v) && v >= min && v <= max ? '' : `请输入 ${min}–${max} 的整数。`;
+      }
+      if (f.name === 'weather_url' && v === '') return '';
+      if (typeof v !== 'string' || !v || /[\r\n\0]/.test(v)) return '请填写非空的单行文本。';
+      const limit = {weather_url:2047, weather_user_agent:4095, pi_temp_path:1023}[f.name];
+      if (new TextEncoder().encode(v).length > limit) return `最多可填写 ${limit} 个 UTF-8 字节。`;
+      if (f.name === 'weather_url' && !/^https?:\/\//.test(v)) return '地址必须以 http:// 或 https:// 开头。';
+      if (f.name === 'weather_user_agent' && !/^User-Agent:.+/.test(v)) return '请以 User-Agent: 开头，并在其后填写标识。';
+      if (f.name === 'pi_temp_path' && !/^\/sys\/class\/thermal\/thermal_zone[0-9]+\/temp$/.test(v)) return '请填写 /sys/class/thermal/thermal_zoneN/temp，N 为数字。';
+      return '';
+    }
+    function parseConfig(data) {
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('配置不是有效对象。');
+      // 兼容未提供地点或备用天气地址的配置。
+      const config = {enable_pi_temp_app:1, weather_place_code:'', weather_url:'', ...data};
+      for (const f of fields) {
+        const message = validateValue(f, config[f.name]);
+        if (message) throw new Error(`${fieldName(f)}：${message}`);
+      }
+      return config;
+    }
+    async function requestConfig(body) {
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const options = {signal:controller.signal, cache:'no-store'};
+        if (body !== undefined) Object.assign(options, {method:'POST', headers:{'Content-Type':'application/json'}, body});
+        const response = await fetch('/api/config', options);
+        let data;
+        try {data = await response.json();} catch (error) {
+          if (error.name === 'AbortError') throw error;
+          throw new Error(response.ok ? '设备没有返回有效 JSON。' : `HTTP ${response.status}`);
+        }
+        if (!response.ok || (body !== undefined && (!data || data.result !== 'success'))) {
+          throw new Error((data && typeof data.reason === 'string' && data.reason) || (response.ok ? '设备未确认保存成功。' : `HTTP ${response.status}`));
+        }
+        return data;
+      } catch (error) {
+        if (error.name === 'AbortError') throw new Error('设备响应超时。');
+        if (error instanceof TypeError) throw new Error('无法连接设备。');
+        throw error;
+      } finally {clearTimeout(timer);}
+    }
+    async function loadConfig() {
+      if (busy) return;
+      busy = true; guard.hidden = true; updateFormState(); feedback('info', '正在读取设备配置…');
+      try {
+        const config = parseConfig(await requestConfig());
+        // 全部校验通过才替换值。重载失败时，保留原始基线和编辑内容。
+        for (const f of fields) {
+          if (f.type === 'checkbox') f.checked = config[f.name] === 1; else f.value = config[f.name];
+          f.removeAttribute('aria-invalid');
+        }
+        baseline = config; showPlace(); feedback('success', '已载入设备配置。');
+      } catch (error) {feedback('error', `载入失败：${error.message}${baseline ? ' 当前编辑内容未变。' : ' 可重新载入。'}`);}
+      finally {busy = false; updateFormState();}
+    }
+    load.addEventListener('click', () => {
+      if (changeCount) {guard.hidden = false; $('keepEditing').focus();} else loadConfig();
+    });
+    $('keepEditing').addEventListener('click', () => {guard.hidden = true; load.focus();});
+    $('discardReload').addEventListener('click', loadConfig);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      guard.hidden = true;
+      const config = {...baseline};
+      for (const f of fields) {
+        const v = valueOf(f), error = validateValue(f, v);
+        if (error) {
+          activate($(f.closest('[role="tabpanel"]').getAttribute('aria-labelledby')));
+          f.setAttribute('aria-invalid', 'true'); feedback('error', `${fieldName(f)}：${error}`); f.focus(); return;
+        }
+        config[f.name] = v;
+      }
+      const body = JSON.stringify({config});
+      if (new TextEncoder().encode(body).length >= 8192) {feedback('error', '配置总长度过大，请缩短高级设置后再保存。'); return;}
+      busy = true; updateFormState(); feedback('info', '正在保存到设备…');
+      try {
+        await requestConfig(body); baseline = config; feedback('success', '设置已保存到设备。');
+      } catch (error) {feedback('error', `保存未确认：${error.message} 编辑内容已保留。`);}
+      finally {busy = false; updateFormState();}
+    });
+    loadConfig(); connect();
+  </script>
+</body>
+</html>
