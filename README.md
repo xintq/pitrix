@@ -2,6 +2,10 @@
 
 PiTrix 是一个运行在 Raspberry Pi 上的 C 语言 LED 点阵项目，当前版本为 **26.12.18**。项目驱动 32×8 的 WS2812B 点阵，同时在局域网内提供 Web 管理界面、实时画面预览和配置接口。
 
+[![PiTrix 树莓派点阵时钟演示 · PiTrix LED Matrix Clock](docs/pitrix-intro.webp)](https://raw.githubusercontent.com/xintq/pitrix/main/PiTrix-intro-web.mp4)
+
+[▶ 观看有声版 · Watch with sound](https://raw.githubusercontent.com/xintq/pitrix/main/PiTrix-intro-web.mp4) · 40 秒 · 720p
+
 ## 主要功能
 
 - 显示时间、日期和星期；
