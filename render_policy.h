@@ -24,7 +24,15 @@ static inline int64_t monotonic_ms(void)
 #define WEATHER_REFRESH_MS (15 * 60 * 1000)
 #define WEATHER_RETRY_MS   (60 * 1000)
 #define WEATHER_MAX_AGE_MS (60 * 60 * 1000)
-#define WEATHER_JOB_MAX_MS (40 * 1000) /* 两个 provider 各 15 秒，另留解析及调度余量 */
+#define WEATHER_STALL_SEC  30L             /* 连接或持续低速的门槛 */
+#define WEATHER_JOB_MAX_MS (120L * 1000)   /* 一轮主、备用请求共用的总时限 */
+
+// libcurl 把 0 解释为不限时。预算耗尽或时钟异常时调用方必须跳过请求。
+static inline long weather_time_left_ms(int64_t start, int64_t now)
+{
+  if (start < 0 || now < start || now - start >= WEATHER_JOB_MAX_MS) return 0;
+  return WEATHER_JOB_MAX_MS - (long)(now - start);
+}
 
 static inline int weather_is_fresh(int64_t now, int64_t received)
 {

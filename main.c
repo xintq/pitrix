@@ -419,6 +419,7 @@ void set_brightness(int brightness);
 ws2811_return_t init();
 struct tm *timer_localtime();
 void timer_tick();
+static weather_icon_t match_weather_icon(const char *info, bool night);
 static weather_icon_t select_weather_icon(const char *info, bool night);
 void calculate_wind_direction(int degree);
 double get_pi_temperature();
@@ -2658,7 +2659,8 @@ static const char *weather_string(cJSON *object, const char *name, size_t max_le
 }
 
 /// @brief 独立进程内执行带 1 MiB 上限和超时的 HTTP(S) JSON 请求
-static int weather_http_json(const char *provider, const char *url, const char *user_agent, cJSON **root_out)
+static int weather_http_json(const char *provider, const char *url, const char *user_agent,
+                             int64_t started_ms, cJSON **root_out)
 {
   CURL *curl = NULL;
   CURLcode curl_rc = CURLE_FAILED_INIT;
@@ -2692,17 +2694,29 @@ static int weather_http_json(const char *provider, const char *url, const char *
   WEATHER_CURL_SET(CURLOPT_FOLLOWLOCATION, 0L);
   WEATHER_CURL_SET(CURLOPT_WRITEFUNCTION, pagedata_write_callback);
   WEATHER_CURL_SET(CURLOPT_WRITEDATA, &response);
-  WEATHER_CURL_SET(CURLOPT_CONNECTTIMEOUT, 5L);
-  WEATHER_CURL_SET(CURLOPT_TIMEOUT, 15L);
+  long remaining_ms = weather_time_left_ms(started_ms, monotonic_ms());
+  if (!remaining_ms) {
+    log_warn("weather provider=%s: no time left for request", provider);
+    goto done;
+  }
+  WEATHER_CURL_SET(CURLOPT_CONNECTTIMEOUT, WEATHER_STALL_SEC);
+  WEATHER_CURL_SET(CURLOPT_TIMEOUT_MS, remaining_ms);
   WEATHER_CURL_SET(CURLOPT_LOW_SPEED_LIMIT, 128L);
-  WEATHER_CURL_SET(CURLOPT_LOW_SPEED_TIME, 5L);
+  WEATHER_CURL_SET(CURLOPT_LOW_SPEED_TIME, WEATHER_STALL_SEC);
   WEATHER_CURL_SET(CURLOPT_NOSIGNAL, 1L);
   log_info("weather provider=%s: fetching", provider);
   curl_rc = curl_easy_perform(curl);
-  if (curl_rc != CURLE_OK || curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
-      status < 200 || status >= 300 || response.length == 0) {
-    log_warn("weather provider=%s: request failed (%s), HTTP %ld", provider,
-             curl_easy_strerror(curl_rc), status);
+  CURLcode status_rc = curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+  if (curl_rc != CURLE_OK || status_rc != CURLE_OK || status < 200 || status >= 300 || response.length == 0) {
+    // 仅记录相对请求开始的时间点，未完成的阶段为 0，不输出带坐标或站号的 URL。
+    double dns = 0, tcp = 0, tls = 0, first = 0, total = 0;
+    curl_easy_getinfo(curl, CURLINFO_NAMELOOKUP_TIME, &dns);
+    curl_easy_getinfo(curl, CURLINFO_CONNECT_TIME, &tcp);
+    curl_easy_getinfo(curl, CURLINFO_APPCONNECT_TIME, &tls);
+    curl_easy_getinfo(curl, CURLINFO_STARTTRANSFER_TIME, &first);
+    curl_easy_getinfo(curl, CURLINFO_TOTAL_TIME, &total);
+    log_warn("weather provider=%s: request failed (%s), HTTP %ld, elapsed_ms dns=%.0f tcp=%.0f tls=%.0f first=%.0f total=%.0f",
+             provider, curl_easy_strerror(curl_rc), status, dns * 1000, tcp * 1000, tls * 1000, first * 1000, total * 1000);
     goto done;
   }
   root = cJSON_ParseWithLengthOpts(response.data, response.length + 1, &parse_end, 1);
@@ -2773,7 +2787,7 @@ static int build_open_meteo_url(char *url, size_t capacity)
 }
 
 /// @brief 从 Open-Meteo 获取所选位置天气；全部字段验证后一次提交
-static int fetch_weather_open_meteo(struct weather_t *result)
+static int fetch_weather_open_meteo(struct weather_t *result, int64_t started_ms)
 {
   cJSON *root = NULL, *current, *daily, *daily_time, *daily_code;
   struct weather_t candidate = {0};
@@ -2783,7 +2797,7 @@ static int fetch_weather_open_meteo(struct weather_t *result)
 
   char url[512];
   if (!result || build_open_meteo_url(url, sizeof(url)) != 0 ||
-      weather_http_json("open-meteo", url, OPEN_METEO_USER_AGENT, &root)) return 2;
+      weather_http_json("open-meteo", url, OPEN_METEO_USER_AGENT, started_ms, &root)) return 2;
   current = cJSON_GetObjectItemCaseSensitive(root, "current");
   daily = cJSON_GetObjectItemCaseSensitive(root, "daily");
   daily_time = cJSON_IsObject(daily) ? cJSON_GetObjectItemCaseSensitive(daily, "time") : NULL;
@@ -2833,19 +2847,53 @@ done:
   return rc;
 }
 
-/// @brief 从配置的国家气象中心接口获取天气；作为 Open-Meteo 自动回退
-static int fetch_weather_nmc(struct weather_t *result)
+// NMC 的 img 是国内天气现象码，不能按 Open-Meteo 的 WMO 编码解释。
+static const char *nmc_condition(cJSON *weather, size_t capacity)
 {
-  cJSON *root = NULL, *data, *real, *weather, *wind, *predict, *detail;
-  struct weather_t candidate = {0};
-  const char *publish, *info, *power, *user_agent;
-  double code, temperature, humidity, degree, speed;
-  int rc = 2;
+  static const char *const descriptions[] = {
+    [0] = "晴", [1] = "多云", [2] = "阴", [3] = "阵雨", [4] = "雷阵雨", [5] = "雷阵雨伴冰雹",
+    [6] = "雨夹雪", [7] = "小雨", [8] = "中雨", [9] = "大雨", [10] = "暴雨",
+    [11] = "大暴雨", [12] = "特大暴雨", [13] = "阵雪", [14] = "小雪", [15] = "中雪",
+    [16] = "大雪", [17] = "暴雪", [18] = "雾", [19] = "冻雨", [20] = "沙尘暴",
+    [21] = "小到中雨", [22] = "中到大雨", [23] = "大到暴雨", [24] = "暴雨到大暴雨",
+    [25] = "大暴雨到特大暴雨", [26] = "小到中雪", [27] = "中到大雪", [28] = "大到暴雪",
+    [29] = "浮尘", [30] = "扬沙", [31] = "强沙尘暴", [32] = "浓雾", [49] = "强浓雾",
+    [53] = "霾", [54] = "中度霾", [55] = "重度霾", [56] = "严重霾", [57] = "大雾", [58] = "特强浓雾"
+  };
+  if (!cJSON_IsObject(weather)) return NULL;
+  const char *info = weather_string(weather, "info", capacity);
+  if (info && match_weather_icon(info, false).frames) return info;
 
-  if (!result) return 2;
-  user_agent = g_weather_user_agent + 11;
-  while (*user_agent == ' ' || *user_agent == '\t') user_agent++;
-  if (weather_http_json("nmc", g_weather_url, user_agent, &root)) return 2;
+  // 实况缺测时会同时给出 info="-"、img="9999"。禁止把无效字符串转成 0（晴）。
+  cJSON *img = cJSON_GetObjectItemCaseSensitive(weather, "img");
+  int code;
+  if (cJSON_IsNumber(img) && img->valuedouble == img->valueint) {
+    code = img->valueint;
+  } else {
+    const char *digits = weather_string(weather, "img", 3);
+    if (!digits || strspn(digits, "0123456789") != strlen(digits)) return NULL;
+    code = (int)strtol(digits, NULL, 10);
+  }
+  if (code < 0 || code >= LEN(descriptions)) return NULL;
+  return descriptions[code];
+}
+
+static const char *nmc_period(cJSON *entry, const char *period, size_t capacity)
+{
+  if (!cJSON_IsObject(entry)) return NULL;
+  cJSON *part = cJSON_GetObjectItemCaseSensitive(entry, period);
+  if (!cJSON_IsObject(part)) return NULL;
+  return nmc_condition(cJSON_GetObjectItemCaseSensitive(part, "weather"), capacity);
+}
+
+// 只借用预报的天气现象，温度、湿度和风仍取实测值。完整校验后再替换旧快照。
+static int parse_weather_nmc(cJSON *root, const struct tm *local, struct weather_t *result)
+{
+  cJSON *data, *real, *weather, *wind, *predict, *detail;
+  struct weather_t candidate = {0};
+  const char *publish, *info, *power;
+  double code, temperature, humidity, degree, speed;
+  if (!cJSON_IsObject(root) || !local || !result) return 2;
   data = cJSON_GetObjectItemCaseSensitive(root, "data");
   real = cJSON_IsObject(data) ? cJSON_GetObjectItemCaseSensitive(data, "real") : NULL;
   weather = cJSON_IsObject(real) ? cJSON_GetObjectItemCaseSensitive(real, "weather") : NULL;
@@ -2859,17 +2907,40 @@ static int fetch_weather_nmc(struct weather_t *result)
       weather_number(weather, "temperature", -100.0, 100.0, &temperature) ||
       weather_number(weather, "humidity", 0.0, 100.0, &humidity) || floor(humidity) != humidity ||
       weather_number(wind, "degree", 0.0, 360.0, &degree) || floor(degree) != degree ||
-      weather_number(wind, "speed", 0.0, 200.0, &speed)) goto schema_error;
+      weather_number(wind, "speed", 0.0, 200.0, &speed)) return 2;
   publish = weather_string(real, "publish_time", sizeof(candidate.publish_time));
-  info = weather_string(weather, "info", sizeof(candidate.info));
+  info = nmc_condition(weather, sizeof(candidate.info));
   power = weather_string(wind, "power", sizeof(candidate.wind_power));
-  if (!publish || !info || !power) goto schema_error;
-  for (int i = 0; i < 4; i++) {
-    cJSON *entry = cJSON_GetArrayItem(detail, i + 1);
-    cJSON *day = cJSON_IsObject(entry) ? cJSON_GetObjectItemCaseSensitive(entry, "day") : NULL;
-    cJSON *day_weather = cJSON_IsObject(day) ? cJSON_GetObjectItemCaseSensitive(day, "weather") : NULL;
-    const char *description = cJSON_IsObject(day_weather) ? weather_string(day_weather, "info", sizeof(candidate.forecast[i])) : NULL;
-    if (!description) goto schema_error;
+  if (!publish || !power) return 2;
+
+  // 午夜前后的数据可能还带有昨天的条目。按设备本地日期找今天，不把明天当成实况。
+  char date[11];
+  if (!strftime(date, sizeof(date), "%Y-%m-%d", local)) return 2;
+  cJSON *entry;
+  cJSON_ArrayForEach(entry, detail) {
+    const char *forecast_date = cJSON_IsObject(entry) ? weather_string(entry, "date", sizeof(date)) : NULL;
+    if (forecast_date && strcmp(forecast_date, date) == 0) break;
+  }
+  if (!entry) return 2;
+  if (!info) {
+    bool night = hour_in_window(local->tm_hour, g_night_start_hour, g_night_end_hour);
+    info = nmc_period(entry, night ? "night" : "day", sizeof(candidate.info));
+    if (!info) return 2;
+    log_info("weather provider=nmc: current condition unavailable, using today's %s forecast", night ? "night" : "day");
+  }
+  struct tm expected = *local;
+  expected.tm_hour = 12;
+  for (int i = 0; i < LEN(candidate.forecast); i++) {
+    entry = entry->next;
+    if (!cJSON_IsObject(entry)) return 2;
+    expected.tm_mday++;
+    expected.tm_isdst = -1;
+    const char *forecast_date = weather_string(entry, "date", sizeof(date));
+    if (!forecast_date || mktime(&expected) == (time_t)-1 ||
+        !strftime(date, sizeof(date), "%Y-%m-%d", &expected) || strcmp(forecast_date, date) != 0) return 2;
+    const char *description = nmc_period(entry, "day", sizeof(candidate.forecast[i]));
+    if (!description) description = nmc_period(entry, "night", sizeof(candidate.forecast[i]));
+    if (!description) return 2;
     snprintf(candidate.forecast[i], sizeof(candidate.forecast[i]), "%s", description);
   }
   candidate.temperature = temperature;
@@ -2881,27 +2952,39 @@ static int fetch_weather_nmc(struct weather_t *result)
   snprintf(candidate.wind_power, sizeof(candidate.wind_power), "%s", power);
   candidate.fetched_ms = monotonic_ms();
   *result = candidate;
-  log_info("weather provider=nmc: fallback success temperature=%.1f humidity=%d wind=%.1f m/s",
-           candidate.temperature, candidate.humidity, candidate.wind_speed);
-  rc = 0;
-  goto done;
-schema_error:
-  log_error("weather provider=nmc: response schema or range validation failed");
-done:
+  return 0;
+}
+
+/// @brief 从配置的国家气象中心接口获取天气；作为 Open-Meteo 自动回退
+static int fetch_weather_nmc(struct weather_t *result, int64_t started_ms)
+{
+  cJSON *root = NULL;
+  const char *user_agent = g_weather_user_agent + 11;
+  while (*user_agent == ' ' || *user_agent == '\t') user_agent++;
+  if (!result || weather_http_json("nmc", g_weather_url, user_agent, started_ms, &root)) return 2;
+  timer_tick();
+  int rc = parse_weather_nmc(root, timer_localtime(), result);
   cJSON_Delete(root);
-  return rc;
+  if (rc != 0) {
+    log_warn("weather provider=nmc: invalid or incomplete weather snapshot; keeping previous data");
+    return rc;
+  }
+  log_info("weather provider=nmc: fallback success temperature=%.1f humidity=%d wind=%.1f m/s",
+           result->temperature, result->humidity, result->wind_speed);
+  return 0;
 }
 
 static int fetch_weather_in_child(struct weather_t *result)
 {
   // 不保留共享状态的可写映射，也不访问继承的 LED 资源或执行 LED cleanup。
-  if (unmap_shared_state() != 0) return -1;
+  int64_t started_ms = monotonic_ms();
+  if (unmap_shared_state() != 0 || started_ms < 0) return -1;
   if (!g_running || curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return -1;
-  int rc = fetch_weather_open_meteo(result);
+  int rc = fetch_weather_open_meteo(result, started_ms);
   // 备用站只用于默认地点，未配置地址或已选择其他区划时跳过。
   if (rc != 0 && g_running && !g_weather_place && g_weather_url[0]) {
     log_warn("weather provider=open-meteo: falling back to configured NMC provider");
-    rc = fetch_weather_nmc(result);
+    rc = fetch_weather_nmc(result, started_ms);
   }
   curl_global_cleanup();
   return rc;
@@ -2947,11 +3030,12 @@ static void warn_missing_weather_icon(void)
 }
 
 // 8×8 动画与 32×8 背景分别选取。帧数取自数组，避免换图后越界。
-static weather_icon_t select_weather_icon(const char *info, bool night)
+static weather_icon_t match_weather_icon(const char *info, bool night)
 {
 #define WEATHER_ART(animation, background) \
   ((weather_icon_t){ .frames = (animation), .count = LEN(animation), .fullscreen = (background) })
 
+  if (!info) return (weather_icon_t){0};
   // 先匹配组合天气，避免“雷雨伴冰雹”“雨夹雪”等被普通雷雨或降雨覆盖。
   if (strstr(info, "冰雹"))
     return WEATHER_ART(WEATHER_ICON_HAIL, SCENE_STORM);
@@ -2992,9 +3076,17 @@ static weather_icon_t select_weather_icon(const char *info, bool night)
   if (strstr(info, "风"))
     return WEATHER_ART(WEATHER_ICON_WIND, SCENE_WIND);
 
-  warn_missing_weather_icon();
-  return WEATHER_ART(WEATHER_ICON_UNKNOWN, SCENE_UNKNOWN);
+  return (weather_icon_t){0};
 #undef WEATHER_ART
+}
+
+static weather_icon_t select_weather_icon(const char *info, bool night)
+{
+  weather_icon_t icon = match_weather_icon(info, night);
+  if (icon.frames) return icon;
+  warn_missing_weather_icon();
+  return (weather_icon_t){ .frames = WEATHER_ICON_UNKNOWN, .count = LEN(WEATHER_ICON_UNKNOWN),
+                           .fullscreen = SCENE_UNKNOWN };
 }
 
 /* 运行时与停屏时共用同一个检查点，不按轮播长度延迟配置/关屏。 */

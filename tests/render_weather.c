@@ -33,6 +33,12 @@ static void test_worker(void)
 {
   weather_worker_t w = WEATHER_WORKER_INIT;
   struct weather_t r = { .fetched_ms = -1 };
+  assert(WEATHER_STALL_SEC == 30L && WEATHER_JOB_MAX_MS == 120000L);
+  assert(weather_time_left_ms(1000, 1000) == 120000L);
+  assert(weather_time_left_ms(1000, 31000) == 90000L);
+  assert(weather_time_left_ms(1000, 120999) == 1);
+  assert(!weather_time_left_ms(1000, 121000) && !weather_time_left_ms(1000, 121001));
+  assert(!weather_time_left_ms(-1, 0) && !weather_time_left_ms(1000, 999));
   assert(pipe(gate) == 0);
   config_copy = 15;
   assert(weather_worker_poll(&w, 100, 0, mock_fetch, &r) == 0 && w.pid < 0);
@@ -41,11 +47,14 @@ static void test_worker(void)
   pid_t first = w.pid;
   for (int i = 0; i < 10; ++i)
     assert(weather_worker_poll(&w, 101+i, 1, mock_fetch, &r) == 0 && w.pid == first && r.fetched_ms == -1);
-  assert(write(gate[1], "s", 1) == 1 && await_result(&w, &r, 111) == 1);
+  // 越过旧的 40 秒门槛仍可成功，在 120 秒前收到的响应可用。
+  assert(weather_worker_poll(&w, 40100, 1, mock_fetch, &r) == 0 && w.pid == first);
+  int64_t completed = 100 + WEATHER_JOB_MAX_MS - 1;
+  assert(write(gate[1], "s", 1) == 1 && await_result(&w, &r, completed) == 1);
   assert(r.temperature == 15 && !strcmp(r.forecast[3], "sun") && w.fd == -1);
   assert(weather_is_fresh(100, r.fetched_ms) && weather_is_fresh(100 + WEATHER_MAX_AGE_MS - 1, r.fetched_ms));
   assert(!weather_is_fresh(99, r.fetched_ms) && !weather_is_fresh(100 + WEATHER_MAX_AGE_MS, r.fetched_ms));
-  int64_t next = 111 + WEATHER_REFRESH_MS;
+  int64_t next = completed + WEATHER_REFRESH_MS;
   assert(weather_worker_poll(&w, next-1, 1, mock_fetch, &r) == 0 && w.pid < 0);
   assert(weather_worker_poll(&w, next, 1, mock_fetch, &r) == 0 && w.pid > 0);
   assert(write(gate[1], "f", 1) == 1 && await_result(&w, &r, next) == -1);

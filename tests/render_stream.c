@@ -217,6 +217,73 @@ static void check_weather_icon(const char *info, bool night,
   assert(icon.count == count);
 }
 
+static void test_nmc_conditions(void)
+{
+  // 复现实况缺测但气温等观测值正常的响应；前一天的预报还未被服务端移除。
+  const char *json =
+    "{\"code\":0,\"msg\":\"success\",\"data\":{"
+    "\"real\":{\"publish_time\":\"2026-12-30 10:35\","
+    "\"weather\":{\"temperature\":-1.4,\"humidity\":35,\"info\":\"-\",\"img\":\"9999\"},"
+    "\"wind\":{\"power\":\"2级\",\"degree\":40,\"speed\":2.6}},"
+    "\"predict\":{\"detail\":["
+    "{\"date\":\"2026-12-29\",\"day\":{\"weather\":{\"info\":\"雨\"}}},"
+    "{\"date\":\"2026-12-30\",\"day\":{\"weather\":{\"info\":\"多云\",\"img\":\"1\"}},"
+    "\"night\":{\"weather\":{\"info\":\"晴\",\"img\":\"0\"}}},"
+    "{\"date\":\"2026-12-31\",\"day\":{\"weather\":{\"info\":\"-\",\"img\":\"02\"}}},"
+    "{\"date\":\"2027-01-01\",\"day\":{\"weather\":{\"img\":5}}},"
+    "{\"date\":\"2027-01-02\",\"day\":{\"weather\":{\"info\":\"未知\",\"img\":\"9999\"}},"
+    "\"night\":{\"weather\":{\"info\":\"大雪\"}}},"
+    "{\"date\":\"2027-01-03\",\"day\":{\"weather\":{\"info\":\"晴\"}}}]}}}";
+  cJSON *root = cJSON_ParseWithOpts(json, NULL, 1);
+  assert(root);
+  struct tm local = {.tm_year = 126, .tm_mon = 11, .tm_mday = 30, .tm_hour = 10};
+  struct weather_t current = {0};
+  assert(parse_weather_nmc(root, &local, &current) == 0);
+  assert(current.temperature == -1.4 && current.humidity == 35 && current.wind_speed == 2.6 && current.wind_degree == 40);
+  check_weather_icon(current.info, false, IMG552_7X8X8, SCENE_CLOUDY);
+  check_weather_icon(current.forecast[0], false, IMG563_7X8X8, SCENE_CLOUDY);
+  check_weather_icon(current.forecast[1], false, WEATHER_ICON_HAIL, SCENE_STORM);
+  check_weather_icon(current.forecast[2], false, WEATHER_ICON_HEAVY_SNOW, SCENE_SNOW);
+  check_weather_icon(current.forecast[3], false, WEATHER_ICON_SUNNY, SCENE_SUNNY);
+
+  local.tm_hour = g_night_start_hour;
+  assert(parse_weather_nmc(root, &local, &current) == 0);
+  check_weather_icon(current.info, true, WEATHER_ICON_CLEAR_NIGHT, SCENE_NIGHT);
+  local.tm_hour = g_night_end_hour;
+  cJSON *data = cJSON_GetObjectItemCaseSensitive(root, "data");
+  cJSON *real = cJSON_GetObjectItemCaseSensitive(data, "real");
+  cJSON *weather = cJSON_GetObjectItemCaseSensitive(real, "weather");
+  cJSON *img = cJSON_GetObjectItemCaseSensitive(weather, "img");
+  cJSON *info = cJSON_GetObjectItemCaseSensitive(weather, "info");
+  assert(cJSON_SetValuestring(img, "00"));
+  assert(parse_weather_nmc(root, &local, &current) == 0);
+  check_weather_icon(current.info, false, WEATHER_ICON_SUNNY, SCENE_SUNNY);
+  assert(cJSON_SetValuestring(info, "雷阵雨"));
+  assert(parse_weather_nmc(root, &local, &current) == 0);
+  check_weather_icon(current.info, false, IMG71_7X8X8, SCENE_STORM);
+
+  cJSON_DeleteItemFromObjectCaseSensitive(weather, "info");
+  const char *invalid[] = {"", "-", "0x", " 0", "9999", "99"};
+  for (int i = 0; i < LEN(invalid); i++) {
+    assert(cJSON_SetValuestring(img, invalid[i]));
+    assert(!nmc_condition(weather, sizeof(current.info)));
+  }
+  assert(cJSON_ReplaceItemInObjectCaseSensitive(weather, "img", cJSON_CreateNumber(1.5)));
+  assert(!nmc_condition(weather, sizeof(current.info)));
+  assert(parse_weather_nmc(root, &local, &current) == 0);
+  // 当天和未来四天都必须可信。禁止借用隔天的预报或提交残缺快照。
+  cJSON *predict = cJSON_GetObjectItemCaseSensitive(data, "predict");
+  cJSON *detail = cJSON_GetObjectItemCaseSensitive(predict, "detail");
+  current.temperature = 18.5;
+  cJSON_DeleteItemFromObjectCaseSensitive(cJSON_GetArrayItem(detail, 1), "day");
+  assert(parse_weather_nmc(root, &local, &current) != 0 && current.temperature == 18.5);
+  local.tm_hour = g_night_start_hour;
+  cJSON_DeleteItemFromObjectCaseSensitive(cJSON_GetArrayItem(detail, 4), "night");
+  assert(parse_weather_nmc(root, &local, &current) != 0 && current.temperature == 18.5);
+  cJSON_Delete(root);
+  check_weather_icon(current.info, false, IMG552_7X8X8, SCENE_CLOUDY);
+}
+
 static void test_weather_icons(void)
 {
   // 通过实际 WMO 描述验证组合词的优先级，如雷雨伴冰雹和大阵雪。
@@ -518,6 +585,7 @@ int main(void)
   test_format();
   test_stream();
   test_delay();
+  test_nmc_conditions();
   test_weather_icons();
   test_wind_icons();
   test_bitmap_clipping();
@@ -528,6 +596,6 @@ int main(void)
   assert(pthread_mutex_destroy(&g_state->mutex) == 0);
   assert(pthread_mutex_destroy(&g_state->config_commit_mutex) == 0);
   assert(unmap_shared_state() == 0 && !g_state);
-  puts("通过：像素格式、SSE、定时熄屏、天气图标与告警、八风向、全屏与四天预报的 256 点映射");
+  puts("通过：像素格式、SSE、定时熄屏、天气图标与告警、NMC 缺测与跨日预报、八风向、全屏与四天预报的 256 点映射");
   return 0;
 }
